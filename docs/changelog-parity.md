@@ -1,6 +1,6 @@
 # Changelog parity
 
-Track of [dev-null.sh/changelog](https://dev-null.sh/changelog) against this GTK client, from the platform’s first production commit on **2026-10-15** (`chore: first` — empty repo in the morning, live by lunch; see [About](https://dev-null.sh/about)) through **2026-11-25**. Prefer signed `/api/v1` surfaces. Skip Inertia-only, CLI, PWA, admin/CMS, and first-party Swift/mobile app work unless a client route exists.
+Track of [dev-null.sh/changelog](https://dev-null.sh/changelog) against this GTK client, from the platform’s first production commit on **2026-10-15** (`chore: first` — empty repo in the morning, live by lunch; see [About](https://dev-null.sh/about)) through **2026-12-02** (production tip still **2026-11-25**). Prefer signed `/api/v1` surfaces. Skip Inertia-only, CLI, PWA, admin/CMS, and first-party Swift/mobile app work unless a client route exists.
 
 The [capability matrix](#capability-matrix-launch--present) is the durable inventory. [Day by day](#day-by-day-oct-15--present) lists every non-merge `feat` on `production` since day one. Update both when you catch up a changelog day. Link the web PR or commit in your PR description.
 
@@ -156,11 +156,12 @@ Durable inventory by product area. Every production `feat` from day one is also 
 | List / search guilds via signed API | Done | `GET /api/v1/guilds`; directory UI with search + pagination; 404 empty state while preview-gated |
 | Read a guild board via signed API | Done | `GET /api/v1/guilds/{handle}`; in-app board with hero, pin, feed, load more |
 | Join / leave / mute / unmute | Done | Board hero actions; `POST`/`DELETE` membership + mute (#1616 / #1618) |
-| Guild members list | Partial | `GET guilds/{handle}/members`; first page (50) in a dialog; Load more Waiting |
-| Pin / unpin board commits (moderator) | Done | More menu on board when `can_moderate`; `PUT`/`DELETE …/pin` (#1629) |
+| Guild members list | Done | `GET guilds/{handle}/members` dialog with Load more (#1621) |
+| Pin / unpin board commits (moderator) | Done | More menu on board when `can_moderate`; roots only (#1629 / #1677) |
 | Report a guild | Done | Hero more menu; `POST guilds/{handle}/reports` with `details` (#1622) |
-| Create / edit a guild via API | Waiting | Signed create/update exist (#1631 / #1632); no create/edit dialogs yet |
-| Post / schedule to a guild board via API | Partial | `guild_handle` on create; board composer UI Waiting |
+| Create / edit a guild via API | Done | Directory Create + hero Edit; 201/202 pending-review toasts (#1631 / #1632) |
+| Post / schedule to a guild board via API | Partial | Board Post dialog with `guild_handle`; schedule/images Waiting |
+| Matching replies on the board (#1677) | Done | Parent “replying to” + View full thread; pin only on roots |
 | Guild chip on board posts outside the board | Done | “posted in #handle · not shown in general logs”; opens in-app board |
 | Following `joined_guild` notice | Done | “from a guild you joined” notice when API sets `joined_guild` (#1649) |
 | Guild directory / board / nav | Done | Sidebar Guilds + joined list with missed counts (#1653) |
@@ -917,12 +918,12 @@ Every non-merge `feat` on the website `production` branch, oldest day first. Sta
 | Item | Status | Notes |
 | --- | --- | --- |
 | let API clients join and leave guilds (#1616) | Done | Board hero Join / Leave |
-| let API clients list a guild's members (#1621) | Partial | First page in dialog; Load more Waiting |
+| let API clients list a guild's members (#1621) | Done | Members dialog with Load more |
 | let API clients report guilds (#1622) | Done | Hero more menu → report dialog |
 | let API clients mute and unmute guilds (#1618) | Done | Board hero Mute / Unmute |
-| let API clients create guilds (#1631) | Waiting | Signed `POST guilds`; no create dialog yet |
+| let API clients create guilds (#1631) | Done | Directory Create dialog; 202 pending-review toast |
 | let API clients pin commits to a guild board (#1629) | Done | Moderator more menu Pin / Unpin to board |
-| let API clients edit guilds (#1632) | Waiting | Signed update; no edit dialog yet |
+| let API clients edit guilds (#1632) | Done | Hero Edit dialog when `can_moderate` |
 | let API clients read and clear a guild's missed commits (#1653) | Done | `GET me/guilds` + `PUT guilds/{handle}/read` already wired |
 
 ### 2026-11-25
@@ -930,6 +931,7 @@ Every non-merge `feat` on the website `production` branch, oldest day first. Sta
 | Item | Status | Notes |
 | --- | --- | --- |
 | tell API clients which guild made a commit appear in Following (#1649) | Done | `joined_guild` notice already rendered on the log |
+| show matching guild replies directly on bulletin boards (#1677) | Done | Parent context + View full thread; pin roots only |
 
 
 ## Standing gaps (priority)
@@ -943,7 +945,7 @@ Blocked on API or hard infra — not same-day launch work:
 5. **Calls** — WebRTC (button currently opens the web thread)  
 6. **Commit link-card picker** — API create-commit does not accept `link_preview_url` yet  
 7. **Feature / bug report from composer** — signed `POST /api/v1/issues` (#1543); slash-command UI  
-8. **Guilds composer / create / edit** — board posting UI; create/edit dialogs for #1631 / #1632; members Load more  
+8. **Guild board schedule / images** — Post dialog is text-only; schedule and attachments Waiting  
 
 9. **Remotes nostalgic sounds** — prefs + bundled MSN/ICQ/AIM cues  
 10. **Recent search chips** — local prefs polish (web uses localStorage); optional  

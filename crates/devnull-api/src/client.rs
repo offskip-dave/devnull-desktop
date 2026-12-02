@@ -802,6 +802,79 @@ impl Client {
         .await
     }
 
+    /// Create a guild (`POST guilds`). 201 with the guild, or 202 when held for review.
+    pub async fn create_guild(
+        &self,
+        name: &str,
+        description: &str,
+        emoji: &str,
+        handle: Option<&str>,
+        icon: Option<Upload>,
+    ) -> Result<GuildWriteOutcome, ApiError> {
+        let mut payload = serde_json::json!({
+            "name": name,
+            "description": description,
+            "emoji": emoji,
+        });
+        if let Some(handle) = handle.map(str::trim).filter(|h| !h.is_empty()) {
+            payload["handle"] =
+                serde_json::json!(handle.trim_start_matches('#').to_ascii_lowercase());
+        }
+        let bytes = if let Some(icon) = icon {
+            self.send_multipart_bytes(Method::POST, "guilds", payload, "images", vec![icon])
+                .await?
+        } else {
+            let body = serde_json::to_vec(&payload).map_err(|_| ApiError::decode())?;
+            let mut request =
+                self.signed_request(Method::POST, "guilds", &[], Some(&body), JSON_NAMESPACE)?;
+            request.headers_mut().insert(
+                reqwest::header::CONTENT_TYPE,
+                HeaderValue::from_static("application/json"),
+            );
+            *request.body_mut() = Some(body.into());
+            self.execute(request).await?
+        };
+        GuildWriteOutcome::from_bytes(&bytes)
+    }
+
+    /// Edit a guild you moderate (`PUT guilds/{handle}`). 200 or 202 when held for review.
+    pub async fn update_guild(
+        &self,
+        handle: &str,
+        name: &str,
+        description: &str,
+        emoji: &str,
+        remove_icon: bool,
+        icon: Option<Upload>,
+    ) -> Result<GuildWriteOutcome, ApiError> {
+        let handle = handle.trim().trim_start_matches('#');
+        if handle.is_empty() {
+            return Err(ApiError::decode());
+        }
+        let payload = serde_json::json!({
+            "name": name,
+            "description": description,
+            "emoji": emoji,
+            "remove_icon": remove_icon,
+        });
+        let path = format!("guilds/{handle}");
+        let bytes = if let Some(icon) = icon {
+            self.send_multipart_bytes(Method::PUT, &path, payload, "images", vec![icon])
+                .await?
+        } else {
+            let body = serde_json::to_vec(&payload).map_err(|_| ApiError::decode())?;
+            let mut request =
+                self.signed_request(Method::PUT, &path, &[], Some(&body), JSON_NAMESPACE)?;
+            request.headers_mut().insert(
+                reqwest::header::CONTENT_TYPE,
+                HeaderValue::from_static("application/json"),
+            );
+            *request.body_mut() = Some(body.into());
+            self.execute(request).await?
+        };
+        GuildWriteOutcome::from_bytes(&bytes)
+    }
+
     pub async fn user_settings(&self) -> Result<UserSettings, ApiError> {
         self.get("me/settings", &[]).await
     }
@@ -1426,6 +1499,20 @@ impl Client {
         field: &str,
         files: Vec<Upload>,
     ) -> Result<T, ApiError> {
+        decode_maybe_wrapped(
+            self.send_multipart_bytes(method, path, json, field, files)
+                .await?,
+        )
+    }
+
+    async fn send_multipart_bytes(
+        &self,
+        method: Method,
+        path: &str,
+        json: serde_json::Value,
+        field: &str,
+        files: Vec<Upload>,
+    ) -> Result<Vec<u8>, ApiError> {
         let payload = serde_json::to_vec(&json).map_err(|_| ApiError::decode())?;
         let hashes: String = files
             .iter()
@@ -1475,7 +1562,7 @@ impl Client {
             .send()
             .await
             .map_err(|_| ApiError::network())?;
-        decode_maybe_wrapped(read_response(response).await?)
+        read_response(response).await
     }
 
     fn signed_request(

@@ -2129,6 +2129,42 @@ impl JoinedGuild {
     }
 }
 
+/// Result of `POST guilds` / `PUT guilds/{handle}`: published guild or moderation hold.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GuildWriteOutcome {
+    Ready(Guild),
+    PendingReview(String),
+}
+
+impl GuildWriteOutcome {
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, crate::ApiError> {
+        use crate::ApiError;
+        if bytes.is_empty() {
+            return Err(ApiError::decode());
+        }
+        let value: serde_json::Value =
+            serde_json::from_slice(bytes).map_err(|_| ApiError::decode())?;
+        if let Some(message) = value
+            .get("message")
+            .and_then(|node| node.as_str())
+            .map(str::trim)
+            .filter(|message| !message.is_empty())
+        {
+            let has_guild = value.get("data").is_some_and(|data| data.is_object())
+                || value.get("handle").is_some();
+            if !has_guild {
+                return Ok(Self::PendingReview(message.to_owned()));
+            }
+        }
+        let guild_value = value.get("data").cloned().unwrap_or(value);
+        let guild: Guild = serde_json::from_value(guild_value).map_err(|_| ApiError::decode())?;
+        if guild.handle.is_empty() {
+            return Err(ApiError::decode());
+        }
+        Ok(Self::Ready(guild))
+    }
+}
+
 /// A guild board page from `GET /api/v1/guilds/{handle}`: threads, guild, pin, moderate flag.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct GuildBoardPage {

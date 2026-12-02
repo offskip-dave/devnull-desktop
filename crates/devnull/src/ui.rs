@@ -3808,7 +3808,9 @@ pub fn commit_row(
     header.append(&names);
     content.append(&header);
 
-    if flattened {
+    // Deep nesting, profile replies, and guild-board matching replies (#1677)
+    // all surface parent context when the API embeds `parent`.
+    if flattened || (chrome.depth == 0 && commit.parent_id.is_some()) {
         let handle = commit
             .parent
             .as_ref()
@@ -3873,8 +3875,12 @@ pub fn commit_row(
         ));
     }
 
-    if shows_thread_link(commit, chrome.focused) {
-        content.append(&show_thread_button(commit, sender.clone()));
+    if shows_thread_link(commit, chrome) {
+        content.append(&show_thread_button(
+            commit,
+            sender.clone(),
+            board_matching_reply(commit, chrome.depth),
+        ));
     }
 
     content.append(&commit_actions(commit, ctx, chrome.focused));
@@ -3891,14 +3897,19 @@ pub fn commit_row(
     row
 }
 
-fn shows_thread_link(commit: &Commit, focused: bool) -> bool {
-    if focused || commit.is_deleted() {
+fn board_matching_reply(commit: &Commit, depth: u8) -> bool {
+    depth == 0 && commit.parent_id.as_deref().is_some_and(|id| !id.is_empty())
+}
+
+fn shows_thread_link(commit: &Commit, chrome: CommitChrome) -> bool {
+    if chrome.focused || commit.is_deleted() {
         return false;
     }
-    commit
-        .continuation_id
-        .as_deref()
-        .is_some_and(|id| !id.is_empty())
+    board_matching_reply(commit, chrome.depth)
+        || commit
+            .continuation_id
+            .as_deref()
+            .is_some_and(|id| !id.is_empty())
         || commit.replies_count.unwrap_or(0) > 1
 }
 
@@ -3924,17 +3935,24 @@ fn commit_hash_link(commit: &Commit, sender: Sender<AppMsg>) -> gtk::Widget {
     btn.upcast()
 }
 
-fn show_thread_button(commit: &Commit, sender: Sender<AppMsg>) -> gtk::Button {
+fn show_thread_button(commit: &Commit, sender: Sender<AppMsg>, full_thread: bool) -> gtk::Button {
+    let label = if full_thread {
+        "View full thread"
+    } else {
+        "Show thread"
+    };
     let btn = icon_button(
         Some("dn-list-tree-symbolic"),
         false,
-        "Show thread",
+        label,
         16,
         &["flat", "dn-show-thread"],
     );
     btn.set_halign(gtk::Align::Start);
     btn.set_has_frame(false);
-    if let Some(author) = &commit.author {
+    if full_thread {
+        btn.set_tooltip_text(Some("Open this reply in its full conversation"));
+    } else if let Some(author) = &commit.author {
         btn.set_tooltip_text(Some(&format!("Show thread by @{}", author.username)));
     }
     let id = commit.id.clone();
@@ -4221,7 +4239,10 @@ fn commit_more_menu(commit: &Commit, ctx: &FeedCtx) -> gtk::MenuButton {
         ));
     }
 
-    if let Some(guild) = ctx.guild_moderate.as_ref().filter(|_| !commit.is_deleted()) {
+    // Only top-level board commits can be pinned (#1677 / #1629).
+    if let Some(guild) = ctx.guild_moderate.as_ref().filter(|_| {
+        !commit.is_deleted() && commit.parent_id.as_deref().is_none_or(|id| id.is_empty())
+    }) {
         let board_pinned = ctx
             .guild_pinned_id
             .as_deref()
@@ -4815,7 +4836,7 @@ fn guild_chip(label: &str) -> gtk::Label {
     chip
 }
 
-pub fn fill_guild_hero(hero: &gtk::Box, guild: &Guild, sender: Sender<AppMsg>) {
+pub fn fill_guild_hero(hero: &gtk::Box, guild: &Guild, can_moderate: bool, sender: Sender<AppMsg>) {
     while let Some(child) = hero.first_child() {
         hero.remove(&child);
     }
@@ -4877,12 +4898,28 @@ pub fn fill_guild_hero(hero: &gtk::Box, guild: &Guild, sender: Sender<AppMsg>) {
         });
         actions.append(&join);
     }
+    if guild.is_joined && !guild.is_paused {
+        let post = action_button(None, "Post", true, {
+            let sender = sender.clone();
+            let handle = handle_key.clone();
+            move || sender.emit(AppMsg::ComposeGuildPost(handle.clone()))
+        });
+        actions.append(&post);
+    }
     let members_btn = action_button(None, "Members", false, {
         let sender = sender.clone();
         let handle = handle_key.clone();
         move || sender.emit(AppMsg::OpenGuildMembers(handle.clone()))
     });
     actions.append(&members_btn);
+    if can_moderate {
+        let edit = action_button(None, "Edit", false, {
+            let sender = sender.clone();
+            let handle = handle_key.clone();
+            move || sender.emit(AppMsg::EditGuild(handle.clone()))
+        });
+        actions.append(&edit);
+    }
     let more = gtk::MenuButton::new();
     more.add_css_class("flat");
     more.add_css_class("dn-icon-btn");
@@ -14786,7 +14823,7 @@ pub fn guild_members_window(
     members: &[User],
     has_more: bool,
     sender: Sender<AppMsg>,
-) -> gtk::Window {
+) -> (gtk::Window, gtk::ListBox) {
     let win = gtk::Window::new();
     win.set_title(Some(&format!("#{handle} members")));
     win.set_default_width(420);
@@ -14805,24 +14842,223 @@ pub fn guild_members_window(
             "Join this guild to show up here.",
         ));
     } else {
-        for user in members {
-            list.append(&search_user_row(user, sender.clone()));
-        }
-        if has_more {
-            let note = gtk::Label::new(Some("Showing the first 50 members."));
-            note.add_css_class("dn-muted");
-            note.set_margin_top(8);
-            note.set_margin_bottom(8);
-            note.set_xalign(0.0);
-            let row = gtk::ListBoxRow::new();
-            row.set_selectable(false);
-            row.set_activatable(false);
-            row.set_child(Some(&note));
-            list.append(&row);
-        }
+        append_guild_members(&list, members, has_more, sender);
     }
     scroll.set_child(Some(&list));
     outer.append(&scroll);
+    win.set_child(Some(&outer));
+    win.connect_map(apply_pointer_cursors);
+    (win, list)
+}
+
+pub fn append_guild_members(
+    list: &gtk::ListBox,
+    members: &[User],
+    has_more: bool,
+    sender: Sender<AppMsg>,
+) {
+    // Drop a previous Load more row before appending the next page.
+    if let Some(last) = list.last_child() {
+        if last.has_css_class("dn-guild-members-more") {
+            list.remove(&last);
+        }
+    }
+    for user in members {
+        list.append(&search_user_row(user, sender.clone()));
+    }
+    if has_more {
+        let more = gtk::Button::with_label("Load more");
+        more.add_css_class("flat");
+        more.add_css_class("dn-text-btn");
+        pointer(&more);
+        more.connect_clicked(move |_| sender.emit(AppMsg::LoadMoreGuildMembers));
+        let row = gtk::ListBoxRow::new();
+        row.add_css_class("dn-guild-members-more");
+        row.set_selectable(false);
+        row.set_activatable(false);
+        row.set_child(Some(&more));
+        list.append(&row);
+    }
+}
+
+pub fn create_guild_window(sender: Sender<AppMsg>) -> gtk::Window {
+    guild_form_window(
+        "Create guild",
+        None,
+        move |name, description, emoji, handle, _remove_icon| {
+            sender.emit(AppMsg::SubmitCreateGuild {
+                name,
+                description,
+                emoji,
+                handle,
+            });
+        },
+    )
+}
+
+pub fn edit_guild_window(guild: &Guild, sender: Sender<AppMsg>) -> gtk::Window {
+    let handle = guild.handle.clone();
+    guild_form_window(
+        "Edit guild",
+        Some(guild),
+        move |name, description, emoji, _handle, remove_icon| {
+            sender.emit(AppMsg::SubmitEditGuild {
+                handle: handle.clone(),
+                name,
+                description,
+                emoji,
+                remove_icon,
+            });
+        },
+    )
+}
+
+fn guild_form_window(
+    title: &str,
+    guild: Option<&Guild>,
+    on_submit: impl Fn(String, String, String, Option<String>, bool) + 'static,
+) -> gtk::Window {
+    let win = gtk::Window::new();
+    win.set_title(Some(title));
+    win.set_default_width(480);
+    win.set_modal(true);
+    let outer = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    outer.set_margin_top(16);
+    outer.set_margin_bottom(16);
+    outer.set_margin_start(16);
+    outer.set_margin_end(16);
+    let name = gtk::Entry::new();
+    name.set_placeholder_text(Some("Display name"));
+    if let Some(guild) = guild {
+        name.set_text(&guild.name);
+    }
+    outer.append(&labeled_field("Name", &name));
+    let handle = gtk::Entry::new();
+    handle.set_placeholder_text(Some("Handle (optional, from the name)"));
+    if let Some(guild) = guild {
+        handle.set_text(&guild.handle);
+        handle.set_sensitive(false);
+    }
+    outer.append(&labeled_field("Handle", &handle));
+    let emoji = gtk::Entry::new();
+    emoji.set_placeholder_text(Some("Emoji, e.g. 🦀"));
+    emoji.set_text(
+        guild
+            .and_then(|guild| guild.emoji.as_deref())
+            .unwrap_or("🦀"),
+    );
+    outer.append(&labeled_field("Emoji", &emoji));
+    let description = gtk::TextView::new();
+    description.set_wrap_mode(gtk::WrapMode::WordChar);
+    description.add_css_class("dn-composer-text");
+    description.set_hexpand(true);
+    description.set_height_request(96);
+    if let Some(text) = guild.and_then(|guild| guild.description.as_deref()) {
+        description.buffer().set_text(text);
+    }
+    let desc_label = gtk::Label::new(Some("Description"));
+    desc_label.set_xalign(0.0);
+    outer.append(&desc_label);
+    outer.append(&description);
+    let remove_icon = gtk::CheckButton::with_label("Remove current icon");
+    remove_icon.set_visible(guild.is_some_and(|guild| guild.icon_url.is_some()));
+    outer.append(&remove_icon);
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    row.set_halign(gtk::Align::End);
+    let cancel = gtk::Button::with_label("Cancel");
+    pointer(&cancel);
+    let win_cancel = win.clone();
+    cancel.connect_clicked(move |_| win_cancel.close());
+    row.append(&cancel);
+    let submit = gtk::Button::with_label(if guild.is_some() { "Save" } else { "Create" });
+    submit.add_css_class("suggested-action");
+    pointer(&submit);
+    let win_submit = win.clone();
+    let editing = guild.is_some();
+    submit.connect_clicked(move |_| {
+        let name = name.text().trim().to_string();
+        let emoji = emoji.text().trim().to_string();
+        let handle_text = handle.text().trim().to_string();
+        let buf = description.buffer();
+        let description = buf
+            .text(&buf.start_iter(), &buf.end_iter(), false)
+            .trim()
+            .to_string();
+        if name.is_empty() || emoji.is_empty() || description.is_empty() {
+            return;
+        }
+        let handle = if editing || handle_text.is_empty() {
+            None
+        } else {
+            Some(handle_text)
+        };
+        on_submit(name, description, emoji, handle, remove_icon.is_active());
+        win_submit.close();
+    });
+    row.append(&submit);
+    outer.append(&row);
+    win.set_child(Some(&outer));
+    win.connect_map(apply_pointer_cursors);
+    win
+}
+
+fn labeled_field(label: &str, child: &impl IsA<gtk::Widget>) -> gtk::Box {
+    let col = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    let caption = gtk::Label::new(Some(label));
+    caption.set_xalign(0.0);
+    col.append(&caption);
+    col.append(child);
+    col
+}
+
+pub fn guild_post_window(handle: &str, sender: Sender<AppMsg>) -> gtk::Window {
+    let win = gtk::Window::new();
+    win.set_title(Some(&format!("Post to #{handle}")));
+    win.set_default_width(480);
+    win.set_modal(true);
+    let outer = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    outer.set_margin_top(16);
+    outer.set_margin_bottom(16);
+    outer.set_margin_start(16);
+    outer.set_margin_end(16);
+    let intro = gtk::Label::new(Some(
+        "Board posts stay on this guild. They are not shown in general logs.",
+    ));
+    intro.set_wrap(true);
+    intro.set_xalign(0.0);
+    intro.add_css_class("dn-muted");
+    outer.append(&intro);
+    let view = gtk::TextView::new();
+    view.set_wrap_mode(gtk::WrapMode::WordChar);
+    view.add_css_class("dn-composer-text");
+    view.set_hexpand(true);
+    view.set_height_request(120);
+    outer.append(&view);
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    row.set_halign(gtk::Align::End);
+    let cancel = gtk::Button::with_label("Cancel");
+    pointer(&cancel);
+    let win_cancel = win.clone();
+    cancel.connect_clicked(move |_| win_cancel.close());
+    row.append(&cancel);
+    let submit = gtk::Button::with_label("Commit");
+    submit.add_css_class("suggested-action");
+    pointer(&submit);
+    let handle = handle.to_owned();
+    let win_submit = win.clone();
+    submit.connect_clicked(move |_| {
+        let buf = view.buffer();
+        let body = buf
+            .text(&buf.start_iter(), &buf.end_iter(), false)
+            .to_string();
+        sender.emit(AppMsg::SubmitGuildPost {
+            handle: handle.clone(),
+            body,
+        });
+        win_submit.close();
+    });
+    row.append(&submit);
+    outer.append(&row);
     win.set_child(Some(&outer));
     win.connect_map(apply_pointer_cursors);
     win
@@ -16999,13 +17235,19 @@ mod thread_link_tests {
             replies_count: Some(2),
             ..Default::default()
         };
-        assert!(shows_thread_link(&many, false));
-        assert!(!shows_thread_link(&many, true));
+        assert!(shows_thread_link(&many, CommitChrome::default()));
+        assert!(!shows_thread_link(
+            &many,
+            CommitChrome {
+                focused: true,
+                ..CommitChrome::default()
+            }
+        ));
         let one = Commit {
             replies_count: Some(1),
             ..Default::default()
         };
-        assert!(!shows_thread_link(&one, false));
+        assert!(!shows_thread_link(&one, CommitChrome::default()));
     }
 
     #[test]
@@ -17015,8 +17257,31 @@ mod thread_link_tests {
             replies_count: Some(0),
             ..Default::default()
         };
-        assert!(shows_thread_link(&continuation, false));
-        assert!(!shows_thread_link(&continuation, true));
+        assert!(shows_thread_link(&continuation, CommitChrome::default()));
+        assert!(!shows_thread_link(
+            &continuation,
+            CommitChrome {
+                focused: true,
+                ..CommitChrome::default()
+            }
+        ));
+    }
+
+    #[test]
+    fn show_thread_on_board_matching_replies() {
+        let reply = Commit {
+            parent_id: Some("01a18555-f4b6-7354-a83f-fd785fc06cfc".into()),
+            replies_count: Some(0),
+            ..Default::default()
+        };
+        assert!(shows_thread_link(&reply, CommitChrome::default()));
+        assert!(!shows_thread_link(
+            &reply,
+            CommitChrome {
+                depth: 1,
+                ..CommitChrome::default()
+            }
+        ));
     }
 
     #[test]
@@ -17028,7 +17293,7 @@ mod thread_link_tests {
                 .map(|dt| dt.with_timezone(&Utc)),
             ..Default::default()
         };
-        assert!(!shows_thread_link(&deleted, false));
+        assert!(!shows_thread_link(&deleted, CommitChrome::default()));
     }
 }
 

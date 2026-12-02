@@ -13,11 +13,11 @@ use relm4::prelude::*;
 
 use devnull_api::{
     ApiError, ChatThread, Client, Commit, CommitPage, CommitTranslation, ConversationSummary,
-    CurrentUser, DeviceKey, Guild, GuildBoardPage, HeadlinePage, HotTopic, InboxPage, InboxTab,
-    JoinedGuild, Lane, LogKind, LogPage, MentionSuggestions, Message, MessageReaction,
-    ModerationHistory, Notification, NotificationFilter, Organization, Page, PastelAward, Profile,
-    RemoteCandidate, ReplyParticipant, SearchResults, ThreadRef, Upload, User, UserPreview,
-    UserSettings,
+    CurrentUser, DeviceKey, Guild, GuildBoardPage, GuildWriteOutcome, HeadlinePage, HotTopic,
+    InboxPage, InboxTab, JoinedGuild, Lane, LogKind, LogPage, MentionSuggestions, Message,
+    MessageReaction, ModerationHistory, Notification, NotificationFilter, Organization, Page,
+    PastelAward, Profile, RemoteCandidate, ReplyParticipant, SearchResults, ThreadRef, Upload,
+    User, UserPreview, UserSettings,
 };
 use devnull_auth::{self as auth, Pkce, APP_ID};
 
@@ -273,6 +273,28 @@ pub enum AppMsg {
     GuildMembershipDone(String, Result<Guild, ApiError>),
     OpenGuildMembers(String),
     GuildMembersLoaded(String, Result<Page<User>, ApiError>),
+    LoadMoreGuildMembers,
+    CreateGuild,
+    EditGuild(String),
+    SubmitCreateGuild {
+        name: String,
+        description: String,
+        emoji: String,
+        handle: Option<String>,
+    },
+    SubmitEditGuild {
+        handle: String,
+        name: String,
+        description: String,
+        emoji: String,
+        remove_icon: bool,
+    },
+    GuildWriteDone(Result<GuildWriteOutcome, ApiError>),
+    ComposeGuildPost(String),
+    SubmitGuildPost {
+        handle: String,
+        body: String,
+    },
     ReportGuild {
         handle: String,
         name: String,
@@ -570,6 +592,10 @@ pub struct App {
     guild_pinned_id: Option<String>,
     /// True when the signed-in person moderates the open guild board.
     guild_can_moderate: bool,
+    guild_members: Vec<User>,
+    guild_members_handle: Option<String>,
+    guild_members_page: Option<u32>,
+    guild_members_list: Option<gtk::ListBox>,
     /// Joined, unmuted guilds for the left rail (`GET me/guilds`, with missed counts).
     joined_guilds: Vec<JoinedGuild>,
     guilds_list: gtk::ListBox,
@@ -1824,6 +1850,17 @@ impl SimpleComponent for App {
                                     #[watch]
                                     set_visible: model.open_guild.is_some(),
                                 },
+                                gtk::Button {
+                                    set_label: "Create",
+                                    set_tooltip_text: Some("Create a guild"),
+                                    add_css_class: "flat",
+                                    add_css_class: "dn-commit-bar-btn",
+                                    #[watch]
+                                    set_visible: model.open_guild.is_none()
+                                        && !model.guilds_unavailable
+                                        && model.phase == Phase::SignedIn,
+                                    connect_clicked => AppMsg::CreateGuild,
+                                },
                             },
                             gtk::SearchEntry {
                                 set_placeholder_text: Some("Search guilds"),
@@ -2952,6 +2989,10 @@ impl SimpleComponent for App {
             guild_board_page: None,
             guild_pinned_id: None,
             guild_can_moderate: false,
+            guild_members: Vec::new(),
+            guild_members_handle: None,
+            guild_members_page: None,
+            guild_members_list: None,
             joined_guilds: Vec::new(),
             guilds_list,
             guild_hero: gtk::Box::new(gtk::Orientation::Vertical, 0),
@@ -5814,6 +5855,25 @@ impl SimpleComponent for App {
                     self.inline_reply.buffer().set_text("");
                     self.reply_composer.buffer().set_text("");
                     self.refresh_visible_feed(&sender, true);
+                } else if self.visible == "guilds"
+                    && self.open_guild.as_ref().is_some_and(|guild| {
+                        commit
+                            .board_guild_handle()
+                            .is_some_and(|handle| handle.eq_ignore_ascii_case(&guild.handle))
+                            || commit
+                                .guild_handle
+                                .as_deref()
+                                .is_some_and(|handle| handle.eq_ignore_ascii_case(&guild.handle))
+                    })
+                {
+                    let handle = self
+                        .open_guild
+                        .as_ref()
+                        .map(|guild| guild.handle.clone())
+                        .unwrap_or_default();
+                    self.guild_commits.clear();
+                    self.guild_board_page = None;
+                    self.load_guild_board(&sender, handle, false);
                 } else if let Some(id) = self.open_commit.as_ref().map(|c| c.id.clone()) {
                     sender.input(AppMsg::OpenCommit(id));
                 } else {
@@ -6656,6 +6716,10 @@ impl SimpleComponent for App {
                 let Some(client) = self.client.clone() else {
                     return;
                 };
+                self.guild_members.clear();
+                self.guild_members_handle = Some(handle.clone());
+                self.guild_members_page = None;
+                self.guild_members_list = None;
                 let sender2 = sender.clone();
                 self.begin_busy();
                 relm4::spawn(async move {
@@ -6669,16 +6733,157 @@ impl SimpleComponent for App {
                 self.end_busy();
                 match result {
                     Ok(page) => {
-                        ui::guild_members_window(
-                            &handle,
-                            &page.data,
-                            page.next_page().is_some(),
-                            sender.input_sender().clone(),
-                        )
-                        .present();
+                        let next = page.next_page();
+                        let batch = page.data;
+                        let fresh = self.guild_members.is_empty();
+                        self.guild_members.extend(batch.iter().cloned());
+                        self.guild_members_page = next;
+                        if fresh {
+                            let (win, list) = ui::guild_members_window(
+                                &handle,
+                                &batch,
+                                next.is_some(),
+                                sender.input_sender().clone(),
+                            );
+                            self.guild_members_list = Some(list);
+                            win.present();
+                        } else if let Some(list) = self.guild_members_list.clone() {
+                            ui::append_guild_members(
+                                &list,
+                                &batch,
+                                next.is_some(),
+                                sender.input_sender().clone(),
+                            );
+                        }
                     }
                     Err(err) => self.fail(err),
                 }
+            }
+            AppMsg::LoadMoreGuildMembers => {
+                let Some(handle) = self.guild_members_handle.clone() else {
+                    return;
+                };
+                let Some(page) = self.guild_members_page else {
+                    return;
+                };
+                let Some(client) = self.client.clone() else {
+                    return;
+                };
+                let sender2 = sender.clone();
+                self.begin_busy();
+                relm4::spawn(async move {
+                    sender2.input(AppMsg::GuildMembersLoaded(
+                        handle.clone(),
+                        client.guild_members(&handle, Some(page)).await,
+                    ));
+                });
+            }
+            AppMsg::CreateGuild => {
+                ui::create_guild_window(sender.input_sender().clone()).present();
+            }
+            AppMsg::EditGuild(handle) => {
+                let Some(guild) = self
+                    .open_guild
+                    .as_ref()
+                    .filter(|guild| guild.handle.eq_ignore_ascii_case(&handle))
+                    .cloned()
+                else {
+                    return;
+                };
+                ui::edit_guild_window(&guild, sender.input_sender().clone()).present();
+            }
+            AppMsg::SubmitCreateGuild {
+                name,
+                description,
+                emoji,
+                handle,
+            } => {
+                let Some(client) = self.client.clone() else {
+                    return;
+                };
+                let sender2 = sender.clone();
+                self.begin_busy();
+                relm4::spawn(async move {
+                    sender2.input(AppMsg::GuildWriteDone(
+                        client
+                            .create_guild(&name, &description, &emoji, handle.as_deref(), None)
+                            .await,
+                    ));
+                });
+            }
+            AppMsg::SubmitEditGuild {
+                handle,
+                name,
+                description,
+                emoji,
+                remove_icon,
+            } => {
+                let Some(client) = self.client.clone() else {
+                    return;
+                };
+                let sender2 = sender.clone();
+                self.begin_busy();
+                relm4::spawn(async move {
+                    sender2.input(AppMsg::GuildWriteDone(
+                        client
+                            .update_guild(&handle, &name, &description, &emoji, remove_icon, None)
+                            .await,
+                    ));
+                });
+            }
+            AppMsg::GuildWriteDone(result) => {
+                self.end_busy();
+                match result {
+                    Ok(GuildWriteOutcome::Ready(guild)) => {
+                        self.toast(&format!("#{0} is ready.", guild.handle));
+                        if self
+                            .open_guild
+                            .as_ref()
+                            .is_some_and(|open| open.handle.eq_ignore_ascii_case(&guild.handle))
+                        {
+                            self.open_guild = Some(guild.clone());
+                            if self.visible == "guilds" {
+                                self.render_guild_board(&sender, true);
+                            }
+                        } else {
+                            sender.input(AppMsg::OpenGuild(guild.handle));
+                        }
+                    }
+                    Ok(GuildWriteOutcome::PendingReview(message)) => self.toast(&message),
+                    Err(err) => self.fail(err),
+                }
+            }
+            AppMsg::ComposeGuildPost(handle) => {
+                ui::guild_post_window(&handle, sender.input_sender().clone()).present();
+            }
+            AppMsg::SubmitGuildPost { handle, body } => {
+                if body.trim().chars().count() < MIN_BODY {
+                    self.toast("fatal: nothing to commit");
+                    return;
+                }
+                let Some(client) = self.client.clone() else {
+                    return;
+                };
+                let sender2 = sender.clone();
+                let author = self.posting_as_handle();
+                self.begin_busy();
+                relm4::spawn(async move {
+                    sender2.input(AppMsg::CommitCreated(
+                        client
+                            .create_commit(
+                                &body,
+                                None,
+                                None,
+                                Vec::new(),
+                                None,
+                                None,
+                                author.as_deref(),
+                                None,
+                                Some(&handle),
+                            )
+                            .await,
+                    ));
+                });
             }
             AppMsg::ReportGuild { handle, name } => {
                 ui::report_guild_window(&handle, &name, sender.input_sender().clone()).present();
@@ -7569,7 +7774,12 @@ impl App {
             .and_then(|p| p.downcast::<gtk::ScrolledWindow>().ok())
             .map(|scroll| scroll.vadjustment().value());
         if let Some(guild) = &self.open_guild {
-            ui::fill_guild_hero(&self.guild_hero, guild, sender.input_sender().clone());
+            ui::fill_guild_hero(
+                &self.guild_hero,
+                guild,
+                self.guild_can_moderate,
+                sender.input_sender().clone(),
+            );
         }
         ui::reset_profile_list(&self.guilds_list, &self.guild_hero);
         if self.guild_commits.is_empty() {
