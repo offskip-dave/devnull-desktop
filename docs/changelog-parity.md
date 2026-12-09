@@ -934,6 +934,14 @@ Every non-merge `feat` on the website `production` branch, oldest day first. Sta
 | show matching guild replies directly on bulletin boards (#1677) | Done | Parent context + View full thread; pin roots only |
 
 
+### 2026-12-07
+
+Auto-imported by the changelog parity cron.
+
+| Item | Status | Notes |
+| --- | --- | --- |
+| show authors who gave their commit pastéis from its pastel count (#1690) | Waiting | Auto-imported from [175b8f9](https://github.com/dev-null-sh/dev-null.sh/commit/175b8f9c50ed2dcc3c148103c2980d9369e5c57c); needs GTK port or API probe |
+
 ## Standing gaps (priority)
 
 Blocked on API or hard infra — not same-day launch work:
