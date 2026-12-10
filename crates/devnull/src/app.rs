@@ -214,6 +214,10 @@ pub enum AppMsg {
         commit_id: String,
         count: i64,
     },
+    OpenPastelGivers {
+        commit_id: String,
+        count: i64,
+    },
     ConnectionsLoaded {
         handle: String,
         kind: ConnectionsKind,
@@ -224,6 +228,7 @@ pub enum AppMsg {
     LoadMoreConnections,
     ExpandConnectionOrgs,
     RetryStargazers,
+    RetryPastelGivers,
     VotePoll {
         commit: String,
         option: String,
@@ -637,6 +642,7 @@ pub enum ConnectionsKind {
     Following,
     Followers,
     Stargazers,
+    PastelGivers,
 }
 
 impl ConnectionsKind {
@@ -645,7 +651,12 @@ impl ConnectionsKind {
             Self::Following => "Following",
             Self::Followers => "Followers",
             Self::Stargazers => "Starred by",
+            Self::PastelGivers => "Pastéis from",
         }
+    }
+
+    fn lists_commit_people(self) -> bool {
+        matches!(self, Self::Stargazers | Self::PastelGivers)
     }
 }
 
@@ -4010,7 +4021,7 @@ impl SimpleComponent for App {
             }
             AppMsg::Back => {
                 if self.visible == "connections" {
-                    if self.connections_kind == ConnectionsKind::Stargazers {
+                    if self.connections_kind.lists_commit_people() {
                         self.connections_commit = None;
                         sender.input(AppMsg::Select(self.nav));
                         return;
@@ -4781,6 +4792,38 @@ impl SimpleComponent for App {
                     .append(&ui::empty_row("Loading…", "Fetching who starred this."));
                 self.load_connections(false, &sender);
             }
+            AppMsg::OpenPastelGivers { commit_id, count } => {
+                self.visible = "connections";
+                self.connections_kind = ConnectionsKind::PastelGivers;
+                self.connections_handle.clear();
+                self.connections_commit = Some(commit_id);
+                self.connections_star_count = count;
+                self.connections_title = ConnectionsKind::PastelGivers.title().into();
+                self.connections_users.clear();
+                self.connections_orgs.clear();
+                self.connections_cursor = None;
+                self.connections_orgs_cursor = None;
+                self.connections_orgs_expanded = false;
+                self.connections_loading = false;
+                ui::clear_list(&self.connections_list);
+                self.connections_list
+                    .append(&ui::empty_row("Loading…", "Fetching who gave pastéis."));
+                self.load_connections(false, &sender);
+            }
+            AppMsg::RetryPastelGivers => {
+                if self.connections_kind != ConnectionsKind::PastelGivers
+                    || self.connections_commit.is_none()
+                {
+                    return;
+                }
+                self.connections_users.clear();
+                self.connections_cursor = None;
+                self.connections_loading = false;
+                ui::clear_list(&self.connections_list);
+                self.connections_list
+                    .append(&ui::empty_row("Loading…", "Fetching who gave pastéis."));
+                self.load_connections(false, &sender);
+            }
             AppMsg::ConnectionsLoaded {
                 handle,
                 kind,
@@ -4789,7 +4832,7 @@ impl SimpleComponent for App {
                 organizations,
             } => {
                 let same = match kind {
-                    ConnectionsKind::Stargazers => {
+                    ConnectionsKind::Stargazers | ConnectionsKind::PastelGivers => {
                         self.connections_kind == kind
                             && self.connections_commit.as_deref() == Some(handle.as_str())
                     }
@@ -4813,6 +4856,10 @@ impl SimpleComponent for App {
                         if kind == ConnectionsKind::Stargazers {
                             self.connections_list
                                 .append(&ui::stargazers_error_row(sender.input_sender().clone()));
+                        } else if kind == ConnectionsKind::PastelGivers {
+                            self.connections_list.append(&ui::pastel_givers_error_row(
+                                sender.input_sender().clone(),
+                            ));
                         } else {
                             self.connections_list.append(&ui::empty_row(
                                 "fatal: could not load this list",
@@ -8366,6 +8413,10 @@ impl App {
                     Some(id) => client.commit_stars(id, people_cursor.as_deref()).await,
                     None => Err(ApiError::decode()),
                 },
+                ConnectionsKind::PastelGivers => match commit_id.as_deref() {
+                    Some(id) => client.commit_pasteis(id, people_cursor.as_deref()).await,
+                    None => Err(ApiError::decode()),
+                },
             };
             let organizations =
                 if kind == ConnectionsKind::Following && !(more && orgs_cursor.is_none()) {
@@ -8380,7 +8431,7 @@ impl App {
                     })
                 };
             sender2.input(AppMsg::ConnectionsLoaded {
-                handle: if kind == ConnectionsKind::Stargazers {
+                handle: if kind.lists_commit_people() {
                     commit_id.unwrap_or(handle)
                 } else {
                     handle
@@ -8411,6 +8462,21 @@ impl App {
             Some(self.user_card.clone()),
             sender.input_sender().clone(),
         );
+        if self.connections_kind == ConnectionsKind::PastelGivers
+            && self.connections_cursor.is_none()
+            && !self.connections_loading
+        {
+            let listed: i64 = self
+                .connections_users
+                .iter()
+                .map(|user| user.pasteis.unwrap_or(0))
+                .sum();
+            let unlisted = self.connections_star_count.saturating_sub(listed);
+            if unlisted > 0 {
+                self.connections_list
+                    .append(&ui::pastel_givers_unlisted_row(unlisted));
+            }
+        }
     }
 
     fn render_thread(&self, sender: &ComponentSender<App>) {

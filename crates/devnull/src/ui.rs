@@ -4092,29 +4092,50 @@ fn commit_actions(commit: &Commit, ctx: &FeedCtx, focused: bool) -> gtk::Box {
             .or(commit.pasteis_count)
             .unwrap_or(0);
         let pastel = pastel_btn(n);
-        pastel.set_tooltip_text(Some(&if n == 1 {
-            "1 pastel".into()
+        if owned {
+            pastel.set_tooltip_text(Some(&if n == 0 {
+                "No pastéis yet".into()
+            } else if n == 1 {
+                "1 pastel, show who gave them".into()
+            } else {
+                format!("{n} pastéis, show who gave them")
+            }));
+            if n == 0 {
+                pastel.set_sensitive(false);
+            } else {
+                let id = commit.id.clone();
+                let sender = ctx.sender.clone();
+                pastel.connect_clicked(move |_| {
+                    sender.emit(AppMsg::OpenPastelGivers {
+                        commit_id: id.clone(),
+                        count: n,
+                    });
+                });
+            }
         } else {
-            format!("{n} pastéis")
-        }));
-        let read_only = owned
-            || commit
+            pastel.set_tooltip_text(Some(&if n == 1 {
+                "1 pastel".into()
+            } else {
+                format!("{n} pastéis")
+            }));
+            let read_only = commit
                 .status
                 .as_deref()
                 .is_some_and(|status| status != "approved")
-            || commit.author_id().is_none();
-        if read_only {
-            pastel.set_sensitive(false);
-        } else {
-            let id = commit.id.clone();
-            let sender = ctx.sender.clone();
-            let count = Rc::new(Cell::new(n));
-            pastel.connect_clicked(move |btn| {
-                let next = count.get() + 1;
-                count.set(next);
-                btn.set_child(Some(&icon_label(None, true, &next.to_string(), 16)));
-                sender.emit(AppMsg::GivePastel(id.clone()));
-            });
+                || commit.author_id().is_none();
+            if read_only {
+                pastel.set_sensitive(false);
+            } else {
+                let id = commit.id.clone();
+                let sender = ctx.sender.clone();
+                let count = Rc::new(Cell::new(n));
+                pastel.connect_clicked(move |btn| {
+                    let next = count.get() + 1;
+                    count.set(next);
+                    btn.set_child(Some(&icon_label(None, true, &next.to_string(), 16)));
+                    sender.emit(AppMsg::GivePastel(id.clone()));
+                });
+            }
         }
         meta.append(&pastel);
     }
@@ -12930,12 +12951,22 @@ pub fn fill_connections(
                 "fatal: no stars yet",
                 "When someone stars this commit, they show up here.",
             ),
+            ConnectionsKind::PastelGivers => (
+                "fatal: no pastéis listed",
+                "When someone gives this commit a pastel, they show up here.",
+            ),
         };
         list.append(&empty_row(fatal, detail));
+        if kind == ConnectionsKind::PastelGivers {
+            list.append(&pastel_givers_summary_row(star_count));
+        }
         return;
     }
     if kind == ConnectionsKind::Stargazers {
         list.append(&stargazers_summary_row(star_count.max(users.len() as i64)));
+    }
+    if kind == ConnectionsKind::PastelGivers {
+        list.append(&pastel_givers_summary_row(star_count));
     }
     if kind == ConnectionsKind::Following && !organizations.is_empty() {
         list.append(&section_row("Organizations"));
@@ -12985,7 +13016,7 @@ pub fn shows_follows_you_chip(kind: ConnectionsKind, own_profile: bool, follows_
         ConnectionsKind::Following => true,
         // Followers lists only when looking at someone else (matches the web).
         ConnectionsKind::Followers => !own_profile,
-        ConnectionsKind::Stargazers => false,
+        ConnectionsKind::Stargazers | ConnectionsKind::PastelGivers => false,
     }
 }
 
@@ -13020,6 +13051,54 @@ pub fn stargazers_error_row(sender: Sender<AppMsg>) -> gtk::ListBoxRow {
     retry.set_halign(gtk::Align::Start);
     pointer(&retry);
     retry.connect_clicked(move |_| sender.emit(AppMsg::RetryStargazers));
+    col.append(&retry);
+    row.set_child(Some(&col));
+    row
+}
+
+fn pastel_givers_summary_row(count: i64) -> gtk::ListBoxRow {
+    let row = gtk::ListBoxRow::new();
+    row.set_activatable(false);
+    row.add_css_class("dn-stargazers-summary");
+    let label = gtk::Label::new(Some(&if count == 1 {
+        "This commit got 1 pastel.".into()
+    } else {
+        format!("This commit got {count} pastéis.")
+    }));
+    label.add_css_class("dn-muted");
+    label.set_xalign(0.0);
+    label.set_wrap(true);
+    row.set_child(Some(&label));
+    row
+}
+
+pub fn pastel_givers_unlisted_row(count: i64) -> gtk::ListBoxRow {
+    let row = gtk::ListBoxRow::new();
+    row.set_activatable(false);
+    row.add_css_class("dn-stargazers-summary");
+    let label = gtk::Label::new(Some(&format!("+{count} more from people not listed")));
+    label.add_css_class("dn-muted");
+    label.set_xalign(0.0);
+    label.set_wrap(true);
+    row.set_child(Some(&label));
+    row
+}
+
+pub fn pastel_givers_error_row(sender: Sender<AppMsg>) -> gtk::ListBoxRow {
+    let row = gtk::ListBoxRow::new();
+    row.set_activatable(false);
+    let col = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    col.add_css_class("dn-empty");
+    let fatal = gtk::Label::new(Some("fatal: could not load pastéis"));
+    fatal.add_css_class("dn-empty-fatal");
+    fatal.set_xalign(0.0);
+    col.append(&fatal);
+    let retry = gtk::Button::with_label("Try again");
+    retry.add_css_class("flat");
+    retry.add_css_class("dn-text-btn");
+    retry.set_halign(gtk::Align::Start);
+    pointer(&retry);
+    retry.connect_clicked(move |_| sender.emit(AppMsg::RetryPastelGivers));
     col.append(&retry);
     row.set_child(Some(&col));
     row
@@ -13061,13 +13140,27 @@ fn connection_user_row(
         handle_row.append(&chip);
     }
     identity.append(&handle_row);
-    if kind == ConnectionsKind::Stargazers {
+    if kind == ConnectionsKind::Stargazers || kind == ConnectionsKind::PastelGivers {
         if let Some(card) = &user_card {
             card.bind(&identity, user, sender.clone(), me_id);
         }
     }
     col.append(&identity);
     inner.append(&col);
+    if kind == ConnectionsKind::PastelGivers {
+        let given = user.pasteis.unwrap_or(0);
+        let tally = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        tally.append(&pastel_icon(16));
+        let amount = gtk::Label::new(Some(&given.to_string()));
+        amount.add_css_class("dn-muted");
+        tally.append(&amount);
+        tally.set_tooltip_text(Some(&if given == 1 {
+            "1 pastel".into()
+        } else {
+            format!("{given} pastéis")
+        }));
+        inner.append(&tally);
+    }
     let own = me.is_some_and(|me| me.eq_ignore_ascii_case(&user.username));
     if !own && me.is_some() {
         let following = user.is_followed_by_me();
@@ -16807,8 +16900,8 @@ impl EmojiSuggest {
 
 #[derive(Clone)]
 enum MentionChoice {
-    User(User),
-    Organization(Organization),
+    User(Box<User>),
+    Organization(Box<Organization>),
 }
 
 impl MentionChoice {
@@ -16883,13 +16976,19 @@ impl MentionSuggest {
 
     pub fn show(&self, view: &gtk::TextView, query: &str, suggestions: &MentionSuggestions) {
         let mut items = Vec::new();
-        items.extend(suggestions.users.iter().cloned().map(MentionChoice::User));
+        items.extend(
+            suggestions
+                .users
+                .iter()
+                .cloned()
+                .map(|user| MentionChoice::User(Box::new(user))),
+        );
         items.extend(
             suggestions
                 .organizations
                 .iter()
                 .cloned()
-                .map(MentionChoice::Organization),
+                .map(|organization| MentionChoice::Organization(Box::new(organization))),
         );
         if items.is_empty() {
             self.hide();
@@ -16957,7 +17056,7 @@ fn mention_row(item: &MentionChoice, query: &str) -> gtk::ListBoxRow {
     let inner = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     match item {
         MentionChoice::User(user) => {
-            inner.append(&avatar_widget(Some(user), 24, false));
+            inner.append(&avatar_widget(Some(user.as_ref()), 24, false));
             let col = gtk::Box::new(gtk::Orientation::Vertical, 0);
             let name = gtk::Label::new(Some(user.display_name()));
             name.add_css_class("dn-name");
@@ -16972,7 +17071,7 @@ fn mention_row(item: &MentionChoice, query: &str) -> gtk::ListBoxRow {
             inner.append(&col);
         }
         MentionChoice::Organization(organization) => {
-            inner.append(&org_avatar_widget(organization, 24, false));
+            inner.append(&org_avatar_widget(organization.as_ref(), 24, false));
             let col = gtk::Box::new(gtk::Orientation::Vertical, 0);
             let name = gtk::Label::new(Some(organization.display_name()));
             name.add_css_class("dn-name");
@@ -17804,6 +17903,11 @@ mod suggestion_tests {
         ));
         assert!(!shows_follows_you_chip(
             ConnectionsKind::Stargazers,
+            false,
+            true
+        ));
+        assert!(!shows_follows_you_chip(
+            ConnectionsKind::PastelGivers,
             false,
             true
         ));

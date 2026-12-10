@@ -321,6 +321,18 @@ impl Client {
         Ok(people_page(value))
     }
 
+    /// Who gave your own commit pastéis, latest first, 20 a page. Authors only; others get 404.
+    pub async fn commit_pasteis(
+        &self,
+        id: &str,
+        cursor: Option<&str>,
+    ) -> Result<Page<User>, ApiError> {
+        let value: serde_json::Value = self
+            .get(&format!("commits/{id}/pasteis"), &[("cursor", cursor)])
+            .await?;
+        Ok(people_page(value))
+    }
+
     pub async fn user(&self, username: &str) -> Result<User, ApiError> {
         self.profile(username).await.map(|p| p.user)
     }
@@ -1792,6 +1804,22 @@ mod tests {
         assert_eq!(page.data[0].username, "ada");
         assert!(page.data[0].is_followed_by_me());
         assert_eq!(page.next_cursor().as_deref(), Some("abc"));
+    }
+
+    #[test]
+    fn people_page_reads_pastel_givers_and_how_many_each_gave() {
+        let page = people_page(serde_json::json!({
+            "data": [
+                { "id": "2", "handle": "second", "name": "Second", "pasteis": 1 },
+                { "id": "1", "handle": "first", "pasteis": 3 }
+            ],
+            "meta": { "next_cursor": null }
+        }));
+        assert_eq!(page.data[0].username, "second");
+        assert_eq!(page.data[0].pasteis, Some(1));
+        assert_eq!(page.data[1].username, "first");
+        assert_eq!(page.data[1].pasteis, Some(3));
+        assert_eq!(page.next_cursor(), None);
     }
 
     #[test]

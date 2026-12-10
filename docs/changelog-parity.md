@@ -1,6 +1,6 @@
 # Changelog parity
 
-Track of [dev-null.sh/changelog](https://dev-null.sh/changelog) against this GTK client, from the platform’s first production commit on **2026-10-15** (`chore: first` — empty repo in the morning, live by lunch; see [About](https://dev-null.sh/about)) through **2026-12-02** (production tip still **2026-11-25**). Prefer signed `/api/v1` surfaces. Skip Inertia-only, CLI, PWA, admin/CMS, and first-party Swift/mobile app work unless a client route exists.
+Track of [dev-null.sh/changelog](https://dev-null.sh/changelog) against this GTK client, from the platform’s first production commit on **2026-10-15** (`chore: first` — empty repo in the morning, live by lunch; see [About](https://dev-null.sh/about)) through **2026-12-10** (production tip **2026-12-07**). Prefer signed `/api/v1` surfaces. Skip Inertia-only, CLI, PWA, admin/CMS, and first-party Swift/mobile app work unless a client route exists.
 
 The [capability matrix](#capability-matrix-launch--present) is the durable inventory. [Day by day](#day-by-day-oct-15--present) lists every non-merge `feat` on `production` since day one. Update both when you catch up a changelog day. Link the web PR or commit in your PR description.
 
@@ -43,7 +43,7 @@ Durable inventory by product area. Every production `feat` from day one is also 
 | Emoji shortcodes + picker; `@` mention suggestions | Done | |
 | Replies, quotes, related commits, ancestors | Done | |
 | Stars (incl. stargazers of your own commit) | Done | API #1310; stargazer hover cards (#1204) |
-| Pastéis mode | Done | Award button + pastel words in bodies; `\pastel` escape (#1583) |
+| Pastéis mode | Partial | Award button + pastel words; own-commit count opens who gave them (#1690). List uses signed `GET commits/{id}/pasteis` (#1695) |
 | Own moderation history on profile | Done | `GET me/moderation-history` (#1575); owner-only dialog |
 | Report / mute / block / delete own commit | Done | Delete via more menu |
 | Commit more menu (follow / mute / block / pin / send) | Done | #1371 Send in Remotes via share picker |
@@ -933,6 +933,12 @@ Every non-merge `feat` on the website `production` branch, oldest day first. Sta
 | tell API clients which guild made a commit appear in Following (#1649) | Done | `joined_guild` notice already rendered on the log |
 | show matching guild replies directly on bulletin boards (#1677) | Done | Parent context + View full thread; pin roots only |
 
+### 2026-12-07
+
+| Item | Status | Notes |
+| --- | --- | --- |
+| show authors who gave their commit pastéis from its pastel count (#1690) | Partial | Own-commit count opens Pastéis from; per-giver counts and “+N more from people not listed”. Signed list route is #1695 |
+
 
 ## Standing gaps (priority)
 
@@ -946,6 +952,7 @@ Blocked on API or hard infra — not same-day launch work:
 6. **Commit link-card picker** — API create-commit does not accept `link_preview_url` yet  
 7. **Feature / bug report from composer** — signed `POST /api/v1/issues` (#1543); slash-command UI  
 8. **Guild board schedule / images** — Post dialog is text-only; schedule and attachments Waiting  
+11. **Pastel givers list** — UI ready; production signed `GET /api/v1/commits/{id}/pasteis` lands with #1695  
 
 9. **Remotes nostalgic sounds** — prefs + bundled MSN/ICQ/AIM cues  
 10. **Recent search chips** — local prefs polish (web uses localStorage); optional  

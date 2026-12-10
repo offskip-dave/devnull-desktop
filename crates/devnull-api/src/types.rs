@@ -101,6 +101,9 @@ pub struct User {
     pub role: Option<String>,
     #[serde(default)]
     pub followed_by_following_count: Option<i64>,
+    /// How many pastéis this person gave a commit, when listed as a giver (#1690 / #1695).
+    #[serde(default, deserialize_with = "deserialize_opt_i64")]
+    pub pasteis: Option<i64>,
     #[serde(default, deserialize_with = "deserialize_opt_live")]
     pub live: Option<LiveStream>,
 }
