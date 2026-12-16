@@ -940,6 +940,14 @@ Every non-merge `feat` on the website `production` branch, oldest day first. Sta
 | show authors who gave their commit pastéis from its pastel count (#1690) | Partial | Own-commit count opens Pastéis from; per-giver counts and “+N more from people not listed”. Signed list route is #1695 |
 
 
+### 2026-12-13
+
+Auto-imported by the changelog parity cron.
+
+| Item | Status | Notes |
+| --- | --- | --- |
+| show when the pastel allowance resets on the reader's own clock (#1698) | Waiting | Port task opened; web [4952742](https://github.com/dev-null-sh/dev-null.sh/commit/49527427e50af6af8cc3fa4b667c9ff02e876b7a) |
+
 ## Standing gaps (priority)
 
 Blocked on API or hard infra — not same-day launch work:
