@@ -1,6 +1,6 @@
 # Changelog parity
 
-Track of [dev-null.sh/changelog](https://dev-null.sh/changelog) against this GTK client, from the platform’s first production commit on **2026-10-15** (`chore: first` — empty repo in the morning, live by lunch; see [About](https://dev-null.sh/about)) through **2026-12-10** (production tip **2026-12-07**). Prefer signed `/api/v1` surfaces. Skip Inertia-only, CLI, PWA, admin/CMS, and first-party Swift/mobile app work unless a client route exists.
+Track of [dev-null.sh/changelog](https://dev-null.sh/changelog) against this GTK client, from the platform’s first production commit on **2026-10-15** (`chore: first` — empty repo in the morning, live by lunch; see [About](https://dev-null.sh/about)) through **2026-12-27** (production tip **2026-12-26**). Prefer signed `/api/v1` surfaces. Skip Inertia-only, CLI, PWA, admin/CMS, and first-party Swift/mobile app work unless a client route exists.
 
 The [capability matrix](#capability-matrix-launch--present) is the durable inventory. [Day by day](#day-by-day-oct-15--present) lists every non-merge `feat` on `production` since day one. Update both when you catch up a changelog day. Link the web PR or commit in your PR description.
 
@@ -43,7 +43,7 @@ Durable inventory by product area. Every production `feat` from day one is also 
 | Emoji shortcodes + picker; `@` mention suggestions | Done | |
 | Replies, quotes, related commits, ancestors | Done | |
 | Stars (incl. stargazers of your own commit) | Done | API #1310; stargazer hover cards (#1204) |
-| Pastéis mode | Partial | Award button + pastel words; own-commit count opens who gave them (#1690). List uses signed `GET commits/{id}/pasteis` (#1695) |
+| Pastéis mode | Partial | Award button + pastel words; own-commit count opens who gave them (#1690). Award tooltip and settings show remaining and the reset on the reader’s clock (#1698). List uses signed `GET commits/{id}/pasteis` (#1695) |
 | Own moderation history on profile | Done | `GET me/moderation-history` (#1575); owner-only dialog |
 | Report / mute / block / delete own commit | Done | Delete via more menu |
 | Commit more menu (follow / mute / block / pin / send) | Done | #1371 Send in Remotes via share picker |
@@ -66,7 +66,7 @@ Durable inventory by product area. Every production `feat` from day one is also 
 
 | Capability | Status | Notes |
 | --- | --- | --- |
-| Profile page: bio, lane, graph, streaks, achievements / XP | Done | Photo opens in the image viewer; half-year (26-week) activity grid when API sends `scale: "half"` (#1657) |
+| Profile page: bio, lane, graph, streaks, achievements / XP | Done | Photo opens in the image viewer; half-year (26-week) activity grid when API sends `scale: "half"` (#1657); long locations wrap (#1674) |
 | Seasonal event themes | Done | Auto / Default / Halloween / Christmas / New Year in Appearance |
 | Commits / Replies / README tabs | Done | README via API then GitHub |
 | Follow / Follow back / Follows you chips | Done | Following lists too (#1434) |
@@ -126,7 +126,7 @@ Durable inventory by product area. Every production `feat` from day one is also 
 | Who to follow (+ refresh, hide, not interested) | Done | |
 | Live following | Done | |
 | Hot topics + optional summary | Done | Aside, omnibox, and in-app headline pages via `GET /api/v1/headlines` |
-| Legal / about / apps / changelog links | Done | Open in browser |
+| Legal / about / apps / changelog / status links | Done | Open in browser; Status is `https://status.everfold.app/@dev-null` |
 | Remember last three searches | Done | Prefs + omnibox recent chips / clear |
 
 ### Settings and safety
@@ -138,7 +138,7 @@ Durable inventory by product area. Every production `feat` from day one is also 
 | Event theme (Auto, Default, Halloween, Christmas, New Year) | Done | Calendar windows match the website; Christmas graph is green with a red peak |
 | Mutes / blocks lists; unmute / unblock | Done | |
 | Export data; delete account | Done | |
-| Keyboard shortcuts dialog | Done | |
+| Keyboard shortcuts dialog | Done | `g f` Following, `g a` Latest (#1668); commit-page `r`/`q`/`y`/`s`/`o` fall back to the open commit (#1691) |
 | Admin moderation, timeouts, ops / growth / traffic charts | Skip | Admin Inertia |
 | Terms / privacy CMS | Skip | Opened in browser |
 
@@ -154,7 +154,7 @@ Durable inventory by product area. Every production `feat` from day one is also 
 | Capability | Status | Notes |
 | --- | --- | --- |
 | List / search guilds via signed API | Done | `GET /api/v1/guilds`; directory UI with search + pagination; 404 empty state while preview-gated |
-| Read a guild board via signed API | Done | `GET /api/v1/guilds/{handle}`; in-app board with hero, pin, feed, load more |
+| Read a guild board via signed API | Done | `GET /api/v1/guilds/{handle}`; in-app board with hero, pin, feed, load more. Moderators line from the members list (API lists the owner first; signed Guild resource still omits `moderator`) (#1611) |
 | Join / leave / mute / unmute | Done | Board hero actions; `POST`/`DELETE` membership + mute (#1616 / #1618) |
 | Guild members list | Done | `GET guilds/{handle}/members` dialog with Load more (#1621) |
 | Pin / unpin board commits (moderator) | Done | More menu on board when `can_moderate`; roots only (#1629 / #1677) |
@@ -797,7 +797,7 @@ Every non-merge `feat` on the website `production` branch, oldest day first. Sta
 | --- | --- | --- |
 | translate binary and Morse code posts (5911a76) | Done | Server translation; client already shows translations |
 | cloudflare `turnstile` / cloudflare on sign in | Skip | Web OAuth bot checks |
-| warn before visiting external links (#1536) | Done | Leave-site dialog + trusted domains in prefs |
+| warn before visiting external links (#1536) | Done | Removed on the web 2026-12-26; GTK opens external links directly |
 | read hot topics and headlines through the API (#1531) | Done | `GET headlines` + `GET headlines/{id}`; aside and omnibox open in-app |
 | show XP only once in the profile achievements shelf (#1353) | Done | Header keeps Lv/rank; XP stays on the progress row |
 | let API clients request features and report bugs (#1543) | Waiting | Signed `POST issues` exists; composer `/feature` `/bug` UI not ported |
@@ -938,6 +938,28 @@ Every non-merge `feat` on the website `production` branch, oldest day first. Sta
 | Item | Status | Notes |
 | --- | --- | --- |
 | show authors who gave their commit pastéis from its pastel count (#1690) | Partial | Own-commit count opens Pastéis from; per-giver counts and “+N more from people not listed”. Signed list route is #1695 |
+
+### 2026-12-13
+
+| Item | Status | Notes |
+| --- | --- | --- |
+| show the guild moderator line on guild pages (#1611) | Partial | Board hero Moderators + avatar + `@handle`. Signed guild JSON still has no `moderator`; first `GET guilds/{handle}/members` row is used (API lists moderator first). Hidden when the guild is paused |
+| open your profile from the name at the top of the account menu (#1605) | Done | Account-menu header opens your profile |
+| go to the Following and Latest logs with g f and g a (#1668) | Done | `g f` / `g a`; `g l` still opens Latest |
+| show when the pastel allowance resets on the reader's own clock (#1698) | Done | Award tooltip and Pastéis settings copy; clock uses this computer’s local time and the profile (or system) timezone city |
+
+### 2026-12-24
+
+| Item | Status | Notes |
+| --- | --- | --- |
+| add everfold analytics | Skip | Website analytics |
+
+### 2026-12-26
+
+| Item | Status | Notes |
+| --- | --- | --- |
+| remove the warning before visiting external links | Done | External links open in the system browser |
+| link to the status page from the footer | Done | Aside Status opens `https://status.everfold.app/@dev-null` |
 
 
 ## Standing gaps (priority)

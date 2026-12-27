@@ -278,6 +278,7 @@ pub enum AppMsg {
     GuildMembershipDone(String, Result<Guild, ApiError>),
     OpenGuildMembers(String),
     GuildMembersLoaded(String, Result<Page<User>, ApiError>),
+    GuildModeratorLoaded(String, Result<Page<User>, ApiError>),
     LoadMoreGuildMembers,
     CreateGuild,
     EditGuild(String),
@@ -320,10 +321,6 @@ pub enum AppMsg {
     SuggestedLoaded(Result<Vec<User>, ApiError>, HashSet<String>),
     LiveFollowingLoaded(Result<Vec<User>, ApiError>),
     HotTopicsLoaded(Result<Vec<HotTopic>, ApiError>),
-    ConfirmOpenWeb {
-        url: String,
-        trust_domain: Option<String>,
-    },
     FollowUser(String, bool),
     UserFollowed(String, bool),
     RefreshSuggested,
@@ -597,6 +594,8 @@ pub struct App {
     guild_pinned_id: Option<String>,
     /// True when the signed-in person moderates the open guild board.
     guild_can_moderate: bool,
+    /// Guild owner shown on the board hero. Members list moderator-first.
+    guild_moderator: Option<User>,
     guild_members: Vec<User>,
     guild_members_handle: Option<String>,
     guild_members_page: Option<u32>,
@@ -2645,6 +2644,13 @@ impl SimpleComponent for App {
                                         set_halign: gtk::Align::Start,
                                         connect_clicked => AppMsg::OpenWeb(format!("{}/privacy", devnull_api::default_base_url())),
                                     },
+                                    append = &gtk::Button {
+                                        set_label: "Status",
+                                        add_css_class: "flat",
+                                        add_css_class: "dn-aside-link",
+                                        set_halign: gtk::Align::Start,
+                                        connect_clicked => AppMsg::OpenWeb("https://status.everfold.app/@dev-null".into()),
+                                    },
                                 },
                             },
                         },
@@ -3000,6 +3006,7 @@ impl SimpleComponent for App {
             guild_board_page: None,
             guild_pinned_id: None,
             guild_can_moderate: false,
+            guild_moderator: None,
             guild_members: Vec::new(),
             guild_members_handle: None,
             guild_members_page: None,
@@ -3320,6 +3327,8 @@ impl SimpleComponent for App {
                 awaiting_go.set(false);
                 let dest = match key {
                     gtk::gdk::Key::l | gtk::gdk::Key::L => Some(AppMsg::Select(Nav::Latest)),
+                    gtk::gdk::Key::f | gtk::gdk::Key::F => Some(AppMsg::Select(Nav::Following)),
+                    gtk::gdk::Key::a | gtk::gdk::Key::A => Some(AppMsg::Select(Nav::Latest)),
                     gtk::gdk::Key::e | gtk::gdk::Key::E => Some(AppMsg::Select(Nav::Trending)),
                     gtk::gdk::Key::n | gtk::gdk::Key::N => Some(AppMsg::Select(Nav::Notifications)),
                     gtk::gdk::Key::m | gtk::gdk::Key::M => Some(AppMsg::Select(Nav::Remotes)),
@@ -4530,6 +4539,14 @@ impl SimpleComponent for App {
                 self.queue_auto_translations_visible(&sender);
                 self.render_thread(&sender);
                 self.sync_reply_participants_ui(&sender);
+                if !self.ancestors.is_empty() {
+                    if let Some(id) = self.open_commit.as_ref().map(|commit| commit.id.clone()) {
+                        let list = self.reply_list.clone();
+                        glib::idle_add_local_once(move || {
+                            ui::scroll_commit_into_view(&list, &id);
+                        });
+                    }
+                }
                 if self.focus_reply {
                     self.focus_reply = false;
                     self.reply_composer.grab_focus();
@@ -5287,7 +5304,12 @@ impl SimpleComponent for App {
                 ui::move_commit_focus(self.visible_commit_list(), step);
             }
             AppMsg::ShortcutOnCommit(key) => {
-                let Some(id) = ui::focused_commit_id(self.visible_commit_list()) else {
+                let id = ui::focused_commit_id(self.visible_commit_list()).or_else(|| {
+                    (self.visible == "commit")
+                        .then(|| self.open_commit.as_ref().map(|commit| commit.id.clone()))
+                        .flatten()
+                });
+                let Some(id) = id else {
                     return;
                 };
                 match key {
@@ -6617,6 +6639,7 @@ impl SimpleComponent for App {
                 self.guild_board_page = None;
                 self.guild_pinned_id = None;
                 self.guild_can_moderate = false;
+                self.guild_moderator = None;
                 self.clear_joined_guild_missed(&handle);
                 self.render_joined_guilds_nav(&sender);
                 self.mark_guild_read(&handle, &sender);
@@ -6804,6 +6827,31 @@ impl SimpleComponent for App {
                         }
                     }
                     Err(err) => self.fail(err),
+                }
+            }
+            AppMsg::GuildModeratorLoaded(handle, result) => {
+                let current = self
+                    .open_guild
+                    .as_ref()
+                    .map(|guild| guild.handle.as_str())
+                    .unwrap_or_default();
+                if current != handle {
+                    return;
+                }
+                if self
+                    .open_guild
+                    .as_ref()
+                    .is_some_and(|guild| guild.is_paused)
+                {
+                    self.guild_moderator = None;
+                    return;
+                }
+                if let Ok(page) = result {
+                    self.guild_moderator = page
+                        .data
+                        .into_iter()
+                        .find(|user| !user.username.trim().is_empty());
+                    self.render_guild_board(&sender, true);
                 }
             }
             AppMsg::LoadMoreGuildMembers => {
@@ -7000,13 +7048,7 @@ impl SimpleComponent for App {
                     self.render_joined_guilds_nav(&sender);
                 }
             }
-            AppMsg::OpenWeb(url) => self.open_link(&url, &sender),
-            AppMsg::ConfirmOpenWeb { url, trust_domain } => {
-                if let Some(domain) = trust_domain {
-                    self.prefs.trust_external_domain(&domain);
-                }
-                open_web(&url);
-            }
+            AppMsg::OpenWeb(url) => open_web(&url),
         }
     }
 
@@ -7504,6 +7546,11 @@ impl App {
             guild_pinned_id: on_guild_board
                 .then(|| self.guild_pinned_id.clone())
                 .flatten(),
+            pasteis_remaining: self.user.as_ref().and_then(|user| user.pasteis_remaining),
+            timezone: self
+                .user
+                .as_ref()
+                .and_then(|user| user.timezone().map(str::to_owned)),
         }
     }
 
@@ -7612,6 +7659,7 @@ impl App {
         self.guild_board_page = None;
         self.guild_pinned_id = None;
         self.guild_can_moderate = false;
+        self.guild_moderator = None;
         ui::detach_from_list_row(&self.guild_hero);
         while let Some(child) = self.guild_hero.first_child() {
             self.guild_hero.remove(&child);
@@ -7728,6 +7776,22 @@ impl App {
         });
     }
 
+    fn load_guild_moderator(&self, sender: &ComponentSender<App>) {
+        let Some(handle) = self.open_guild.as_ref().map(|guild| guild.handle.clone()) else {
+            return;
+        };
+        let Some(client) = self.client.clone() else {
+            return;
+        };
+        let sender2 = sender.clone();
+        relm4::spawn(async move {
+            sender2.input(AppMsg::GuildModeratorLoaded(
+                handle.clone(),
+                client.guild_members(&handle, None).await,
+            ));
+        });
+    }
+
     fn load_guild_board(&mut self, sender: &ComponentSender<App>, handle: String, more: bool) {
         if self.guilds_loading {
             return;
@@ -7791,6 +7855,14 @@ impl App {
         // Paint roots first so the shell can answer compositor pings, then expand
         // reply previews on an idle tick instead of one giant synchronous build.
         self.render_guild_board(sender, false);
+        if self.guild_moderator.is_none()
+            && self
+                .open_guild
+                .as_ref()
+                .is_some_and(|guild| !guild.is_paused)
+        {
+            self.load_guild_moderator(sender);
+        }
         self.seed_reply_previews(&self.guild_commits.clone(), sender);
         if self
             .guild_commits
@@ -7825,6 +7897,7 @@ impl App {
                 &self.guild_hero,
                 guild,
                 self.guild_can_moderate,
+                self.guild_moderator.as_ref(),
                 sender.input_sender().clone(),
             );
         }
@@ -8253,15 +8326,6 @@ impl App {
             .map(|topic| topic.name.clone())
             .filter(|name| !name.trim().is_empty())
             .unwrap_or_else(|| "Search".into())
-    }
-
-    fn open_link(&mut self, url: &str, sender: &ComponentSender<App>) {
-        match parse_external_link(url) {
-            Some((href, domain)) if !self.prefs.trusts_external_domain(&domain) => {
-                ui::confirm_external_link(&href, &domain, sender.input_sender().clone());
-            }
-            _ => open_web(url),
-        }
     }
 
     fn seed_reply_previews(&mut self, commits: &[Commit], sender: &ComponentSender<App>) {
@@ -10848,21 +10912,6 @@ fn reply_preview_ids(commits: &[Commit]) -> Vec<String> {
         })
         .map(|commit| commit.id.clone())
         .collect()
-}
-
-/// HTTP(S) destinations outside this app's host. Same-site and non-web links return `None`.
-fn parse_external_link(url: &str) -> Option<(String, String)> {
-    let parsed = url::Url::parse(url).ok()?;
-    if parsed.scheme() != "http" && parsed.scheme() != "https" {
-        return None;
-    }
-    let host = parsed.host_str()?.to_ascii_lowercase();
-    let base = url::Url::parse(&devnull_api::default_base_url()).ok()?;
-    let home = base.host_str()?.to_ascii_lowercase();
-    if host == home {
-        return None;
-    }
-    Some((parsed.to_string(), host))
 }
 
 fn fill_feed_list(list: &gtk::ListBox) {

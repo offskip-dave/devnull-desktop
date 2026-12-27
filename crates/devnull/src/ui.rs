@@ -66,6 +66,10 @@ pub struct FeedCtx {
     pub guild_moderate: Option<String>,
     /// Currently pinned board commit id, when viewing a guild board.
     pub guild_pinned_id: Option<String>,
+    /// Pastéis left to give today, shown on the award tooltip.
+    pub pasteis_remaining: Option<i64>,
+    /// Profile timezone, or the computer's, for the pastel reset tooltip.
+    pub timezone: Option<String>,
 }
 
 #[derive(Clone, Default)]
@@ -1194,7 +1198,6 @@ impl UserMenu {
 
         let list = gtk::Box::new(gtk::Orientation::Vertical, 2);
         let header = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-        header.add_css_class("dn-user-menu-header");
         let avatar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         avatar.add_css_class("dn-nav-avatar");
         avatar.set_valign(gtk::Align::Center);
@@ -1212,7 +1215,19 @@ impl UserMenu {
         handle.set_ellipsize(pango::EllipsizeMode::End);
         who.append(&handle);
         header.append(&who);
-        list.append(&header);
+        let header_btn = gtk::Button::new();
+        header_btn.add_css_class("flat");
+        header_btn.add_css_class("dn-user-menu-header");
+        header_btn.set_tooltip_text(Some("Your profile"));
+        header_btn.set_child(Some(&header));
+        pointer(&header_btn);
+        let header_popover = popover.clone();
+        let header_sender = sender.clone();
+        header_btn.connect_clicked(move |_| {
+            header_popover.popdown();
+            header_sender.emit(AppMsg::OpenMe);
+        });
+        list.append(&header_btn);
         list.append(&menu_separator());
 
         let home = devnull_api::default_base_url();
@@ -1546,6 +1561,49 @@ pub fn relative_time(dt: Option<DateTime<Utc>>) -> String {
     }
 }
 
+fn timezone_city(zone: &str) -> String {
+    zone.rsplit('/').next().unwrap_or(zone).replace('_', " ")
+}
+
+pub(crate) fn pastel_reset_clock(timezone: Option<&str>) -> String {
+    let next = (Utc::now().date_naive() + ChronoDuration::days(1))
+        .and_hms_opt(0, 0, 0)
+        .map(|naive| Utc.from_utc_datetime(&naive))
+        .unwrap_or_else(Utc::now);
+    let local = next.with_timezone(&Local);
+    let hour = local.hour();
+    let minute = local.minute();
+    let (hour12, ampm) = if hour == 0 {
+        (12, "AM")
+    } else if hour < 12 {
+        (hour, "AM")
+    } else if hour == 12 {
+        (12, "PM")
+    } else {
+        (hour - 12, "PM")
+    };
+    let city = timezone
+        .map(str::trim)
+        .filter(|zone| !zone.is_empty())
+        .map(timezone_city)
+        .or_else(|| local_timezone().as_deref().map(timezone_city))
+        .unwrap_or_else(|| "local time".into());
+    format!("{hour12}:{minute:02} {ampm} {city}")
+}
+
+fn pastel_award_tooltip(count: i64, remaining: Option<i64>, timezone: Option<&str>) -> String {
+    let given = if count == 1 {
+        "1 pastel".into()
+    } else {
+        format!("{count} pastéis")
+    };
+    let reset = pastel_reset_clock(timezone);
+    match remaining {
+        Some(left) => format!("Give a pastel · {left} left today · resets at {reset}"),
+        None => format!("{given} · resets at {reset}"),
+    }
+}
+
 pub fn clock_time(dt: Option<DateTime<Utc>>) -> String {
     let Some(dt) = dt else {
         return String::new();
@@ -1768,6 +1826,29 @@ pub fn commit_id_from_row(row: &gtk::ListBoxRow) -> Option<String> {
 
 pub fn focused_commit_id(list: &gtk::ListBox) -> Option<String> {
     focused_commit_row(list).and_then(|row| commit_id_from_row(&row))
+}
+
+/// Bring a commit row to the top of its scroller, leaving a sliver of the parent above it.
+pub fn scroll_commit_into_view(list: &gtk::ListBox, id: &str) {
+    let mut index = 0;
+    while let Some(row) = list.row_at_index(index) {
+        if commit_id_from_row(&row).as_deref() == Some(id) {
+            let Some(scroll) = row
+                .ancestor(gtk::ScrolledWindow::static_type())
+                .and_then(|widget| widget.downcast::<gtk::ScrolledWindow>().ok())
+            else {
+                return;
+            };
+            let Some(bounds) = row.compute_bounds(&scroll) else {
+                return;
+            };
+            let adj = scroll.vadjustment();
+            let y = f64::from(bounds.y()) + adj.value();
+            adj.set_value((y - 24.0).max(adj.lower()));
+            return;
+        }
+        index += 1;
+    }
 }
 
 pub fn paint_focused_star(list: &gtk::ListBox, starred: bool, count: i64) {
@@ -4113,11 +4194,11 @@ fn commit_actions(commit: &Commit, ctx: &FeedCtx, focused: bool) -> gtk::Box {
                 });
             }
         } else {
-            pastel.set_tooltip_text(Some(&if n == 1 {
-                "1 pastel".into()
-            } else {
-                format!("{n} pastéis")
-            }));
+            pastel.set_tooltip_text(Some(&pastel_award_tooltip(
+                n,
+                ctx.pasteis_remaining,
+                ctx.timezone.as_deref(),
+            )));
             let read_only = commit
                 .status
                 .as_deref()
@@ -4857,7 +4938,13 @@ fn guild_chip(label: &str) -> gtk::Label {
     chip
 }
 
-pub fn fill_guild_hero(hero: &gtk::Box, guild: &Guild, can_moderate: bool, sender: Sender<AppMsg>) {
+pub fn fill_guild_hero(
+    hero: &gtk::Box,
+    guild: &Guild,
+    can_moderate: bool,
+    moderator: Option<&User>,
+    sender: Sender<AppMsg>,
+) {
     while let Some(child) = hero.first_child() {
         hero.remove(&child);
     }
@@ -4989,6 +5076,9 @@ pub fn fill_guild_hero(hero: &gtk::Box, guild: &Guild, can_moderate: bool, sende
         blurb.set_xalign(0.0);
         header.append(&blurb);
     }
+    if let Some(moderator) = moderator.filter(|user| !user.username.trim().is_empty()) {
+        header.append(&guild_moderator_line(moderator, sender.clone()));
+    }
     let meta = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     let members = gtk::Label::new(Some(&if guild.member_count == 1 {
         "1 member".into()
@@ -5009,6 +5099,31 @@ pub fn fill_guild_hero(hero: &gtk::Box, guild: &Guild, can_moderate: bool, sende
     }
     header.append(&meta);
     hero.append(&header);
+}
+
+fn guild_moderator_line(moderator: &User, sender: Sender<AppMsg>) -> gtk::Box {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    row.set_valign(gtk::Align::Center);
+    let label = gtk::Label::new(Some("Moderators"));
+    label.add_css_class("dn-muted");
+    row.append(&label);
+    let btn = gtk::Button::new();
+    btn.add_css_class("flat");
+    btn.add_css_class("dn-text-btn");
+    pointer(&btn);
+    let inner = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    inner.append(&avatar_widget(Some(moderator), 20, false));
+    let handle = gtk::Label::new(Some(&format!("@{}", moderator.username)));
+    handle.add_css_class("dn-handle");
+    inner.append(&handle);
+    btn.set_child(Some(&inner));
+    btn.set_tooltip_text(Some(moderator.display_name()));
+    let username = moderator.username.clone();
+    btn.connect_clicked(move |_| {
+        sender.emit(AppMsg::OpenProfile(username.clone()));
+    });
+    row.append(&btn);
+    row
 }
 
 fn quoted_commit_widget(quoted: Option<&Commit>, sender: Sender<AppMsg>) -> gtk::Widget {
@@ -7980,33 +8095,6 @@ fn pinned_item(
     row.upcast()
 }
 
-pub fn confirm_external_link(url: &str, domain: &str, sender: Sender<AppMsg>) {
-    let dialog = adw::AlertDialog::new(
-        Some("Leave /dev/null?"),
-        Some(&format!("You're about to visit {domain}.\n\n{url}")),
-    );
-    let check =
-        gtk::CheckButton::with_label(&format!("Don't warn me about links to {domain} again"));
-    check.set_margin_top(8);
-    dialog.set_extra_child(Some(&check));
-    dialog.add_response("stay", "Stay here");
-    dialog.add_response("visit", "Visit site");
-    dialog.set_response_appearance("visit", adw::ResponseAppearance::Suggested);
-    dialog.set_default_response(Some("stay"));
-    dialog.set_close_response("stay");
-    let url = url.to_owned();
-    let domain = domain.to_owned();
-    dialog.connect_response(None, move |_, response| {
-        if response == "visit" {
-            sender.emit(AppMsg::ConfirmOpenWeb {
-                url: url.clone(),
-                trust_domain: check.is_active().then(|| domain.clone()),
-            });
-        }
-    });
-    dialog.present(toplevel().as_ref());
-}
-
 pub fn confirm_pin_org_message(id: i64, sender: Sender<AppMsg>) {
     let dialog = adw::AlertDialog::new(
         Some("Pin for the whole org?"),
@@ -9139,7 +9227,7 @@ pub fn fill_organization_hero(
     meta.add_css_class("dn-profile-meta");
     let about = meta_line();
     if let Some(location) = organization.location.as_deref().filter(|s| !s.is_empty()) {
-        about.append(&meta_item("dn-map-pin-symbolic", location));
+        about.append(&meta_wrap_item("dn-map-pin-symbolic", location));
     }
     if let Some(website) = organization.website.as_deref().filter(|s| !s.is_empty()) {
         about.append(&meta_link(
@@ -9494,10 +9582,10 @@ fn profile_meta(user: &User, sender: Sender<AppMsg>) -> gtk::Box {
     meta.set_hexpand(true);
     let about = meta_line();
     if let Some(company) = user.company.as_deref().filter(|s| !s.is_empty()) {
-        about.append(&meta_item("dn-building-2-symbolic", company));
+        about.append(&meta_wrap_item("dn-building-2-symbolic", company));
     }
     if let Some(location) = user.location.as_deref().filter(|s| !s.is_empty()) {
-        about.append(&meta_item("dn-map-pin-symbolic", location));
+        about.append(&meta_wrap_item("dn-map-pin-symbolic", location));
     }
     if let Some(website) = user.website.as_deref().filter(|s| !s.is_empty()) {
         about.append(&meta_link(
@@ -9581,6 +9669,25 @@ fn meta_item(icon: &str, text: &str) -> gtk::Box {
     image.add_css_class("dn-muted");
     row.append(&image);
     let label = muted_label(text);
+    row.append(&label);
+    row
+}
+
+fn meta_wrap_item(icon: &str, text: &str) -> gtk::Box {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    row.set_hexpand(true);
+    row.set_halign(gtk::Align::Fill);
+    let image = named_icon(icon, 16);
+    image.add_css_class("dn-muted");
+    image.set_valign(gtk::Align::Start);
+    row.append(&image);
+    let label = gtk::Label::new(Some(text));
+    label.add_css_class("dn-muted");
+    label.add_css_class("dn-mono");
+    label.set_wrap(true);
+    label.set_wrap_mode(pango::WrapMode::WordChar);
+    label.set_xalign(0.0);
+    label.set_hexpand(true);
     row.append(&label);
     row
 }
@@ -10205,9 +10312,13 @@ fn fill_profile_settings(panel: &gtk::Box, ctx: SettingsCtx<'_>) {
         ctx.translation_languages,
         sender.clone(),
     ));
+    let pastel_reset = pastel_reset_clock(me.and_then(CurrentUser::timezone));
+    let pastel_copy = format!(
+        "A little appreciation, fresh daily. Get 10 pastéis to give to other people’s commits, one per click. Your allowance resets at {pastel_reset}.\n\nWhen off, all pastéis controls and counters are hidden. You still receive pastéis from others."
+    );
     panel.append(&toggle_setting(
         "Pastéis mode",
-        "A little appreciation, fresh daily. Get 10 pastéis to give to other people’s commits, one per click. Your allowance resets at 00:00 UTC.\n\nWhen off, all pastéis controls and counters are hidden. You still receive pastéis from others.",
+        &pastel_copy,
         me.is_some_and(CurrentUser::pasteis_on),
         {
             let sender = sender.clone();
@@ -15519,6 +15630,8 @@ const SHORTCUT_COMMITS: &[ShortcutRow] = &[
 
 const SHORTCUT_GO_TO: &[ShortcutRow] = &[
     (&["g", "l"], "Your log"),
+    (&["g", "f"], "Following"),
+    (&["g", "a"], "Latest"),
     (&["g", "e"], "Trending"),
     (&["g", "p"], "Your profile"),
     (&["g", "n"], "Notifications"),
@@ -15537,7 +15650,7 @@ const SHORTCUT_ANYWHERE: &[ShortcutRow] = &[(&["?"], "Show this list")];
 fn go_to_shortcuts(has_remotes: bool) -> Vec<ShortcutRow> {
     let mut rows = SHORTCUT_GO_TO.to_vec();
     if has_remotes {
-        rows.insert(4, (&["g", "m"], "Remotes"));
+        rows.insert(6, (&["g", "m"], "Remotes"));
     }
     rows
 }
@@ -17923,6 +18036,18 @@ mod suggestion_tests {
         assert!(!without
             .iter()
             .any(|(keys, _)| *keys == ["g", "m"].as_slice()));
+        assert!(without
+            .iter()
+            .any(|(keys, label)| *keys == ["g", "f"].as_slice() && *label == "Following"));
+        assert!(without
+            .iter()
+            .any(|(keys, label)| *keys == ["g", "a"].as_slice() && *label == "Latest"));
+    }
+
+    #[test]
+    fn timezone_city_uses_the_last_segment() {
+        assert_eq!(timezone_city("America/New_York"), "New York");
+        assert_eq!(timezone_city("UTC"), "UTC");
     }
 }
 

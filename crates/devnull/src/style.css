@@ -204,6 +204,10 @@ button.dn-user-card-live {
   padding: 6px 8px 8px;
 }
 
+button.dn-user-menu-header {
+  min-height: 0;
+}
+
 .dn-menu-sep {
   margin: 4px 0;
 }
