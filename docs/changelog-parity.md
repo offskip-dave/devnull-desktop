@@ -940,6 +940,23 @@ Every non-merge `feat` on the website `production` branch, oldest day first. Sta
 | show authors who gave their commit pastéis from its pastel count (#1690) | Partial | Own-commit count opens Pastéis from; per-giver counts and “+N more from people not listed”. Signed list route is #1695 |
 
 
+### 2026-12-24
+
+Auto-imported by the changelog parity cron.
+
+| Item | Status | Notes |
+| --- | --- | --- |
+| add everfold analytics | Waiting | Auto-imported from [efc33c0](https://github.com/dev-null-sh/dev-null.sh/commit/efc33c03d75ba8295e63ade6b6b8bcc3cd96a2a4); needs GTK port or API probe |
+
+### 2026-12-26
+
+Auto-imported by the changelog parity cron.
+
+| Item | Status | Notes |
+| --- | --- | --- |
+| link to the status page from the footer | Waiting | Auto-imported from [0b6e629](https://github.com/dev-null-sh/dev-null.sh/commit/0b6e629a0aee031415f175b4395428ca47efea62); needs GTK port or API probe |
+| remove the warning before visiting external links | Waiting | Auto-imported from [e8b9c8c](https://github.com/dev-null-sh/dev-null.sh/commit/e8b9c8c427a312ce309f9422a4af4c2a5df3b1a2); needs GTK port or API probe |
+
 ## Standing gaps (priority)
 
 Blocked on API or hard infra — not same-day launch work:
